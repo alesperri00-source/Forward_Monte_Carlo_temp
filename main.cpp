@@ -37,6 +37,19 @@ const int cap_length = 2;
 
 const int pol_length = 1620;
 
+// 3-body term (like the third virial coefficient of Flory theory, which keeps a collapsed globule at a finite
+// density): H' = H + lambda3 * N_3, with N_3 = sum over lattice sites of C(m, 3), m = number of physical beads
+// (every 4th monomer) on the site, i.e. the number of triples of beads in contact. 0 gives the original model.
+// Guide: reweighting the lambda3 = 0 run predicts that at T = 1.016 the contacts drop by ~1 % (lambda3 = 0.001), ~4 %
+// (0.005), ~6 % (0.01). A short test at 0.01 (20M moves per temperature) already cut N_3 at T = 0.5 from ~46,000 to
+// ~1,700 (piles of up to ~40 beads at lambda3 = 0), so smaller values may be enough to stop the collapse.
+const double lambda3 = 0.01; // this parameter sets the strength of 3 body repulsion
+
+// Seed of the 4000-batch run at lambda3 = 0 (parallel_tempering/4000_batches_low_T/run_stats/run_info.txt), so that
+// runs at different lambda3 start from the same random numbers. Set use_fixed_seed = 0 for a seed from the clock.
+const bool use_fixed_seed = 1;
+const unsigned long long fixed_seed = 1794483342ULL;
+
 // const long int mc_moves_start = 25000000;
 const long int mc_moves_start = 60000000;
 long int mc_moves;
@@ -114,6 +127,7 @@ std::vector<long long> flow_up(number_of_threads, 0);
 std::vector<long long> flow_down(number_of_threads, 0);
 // After every trace_every swap rounds: the energy and the configuration label at each temperature
 std::ofstream trace_out;
+std::ofstream triples_out; // and N_3 at each temperature, in a separate file so that the energy trace keeps its format
 const int trace_every = 1;
 
 std::vector< std::vector<double>> Interaction_E(pol_length, std::vector<double>(pol_length,0));
@@ -191,10 +205,14 @@ void run(int thread_num, long int n_moves, double beta) { //performs n_moves Mon
     }
 }
 
-double instantaneous_energy(int thread_num)
-// computes the energy by doing a scalar prodcuct bwtween epsilon and contacts
+struct EnergyParts {
+    double E2;     // two-body energy: Interaction_E summed over every pair on the same lattice position
+    long long N3;  // number of triples of physical beads on the same lattice position
+};
+
+EnergyParts energy_parts(int thread_num)
 {
-    double E = 0.0;
+    EnergyParts parts = {0.0, 0};
 
     // Each entry corresponds to one lattice position
     for (const auto& entry : locations[thread_num]) {
@@ -212,18 +230,32 @@ double instantaneous_energy(int thread_num)
                 if (i > j)
                     std::swap(i, j);
 
-                E += Interaction_E[i][j];
+                parts.E2 += Interaction_E[i][j];
             }
         }
+
+        long long m = 0;
+        for (int i : monomers) m += is_bead(i);
+        parts.N3 += m * (m - 1) * (m - 2) / 6; // C(m, 3)
     }
 
-    return E;
+    return parts;
+}
+
+double instantaneous_energy(int thread_num)
+// total energy H' = two-body energy + lambda3 * N_3 (equal to the two-body energy when lambda3 = 0)
+{
+    EnergyParts parts = energy_parts(thread_num);
+    return parts.E2 + lambda3 * static_cast<double>(parts.N3);
 }
 
 void attempt_swaps() { //one round of replica exchange between neighbouring temperatures
     std::vector<double> E(number_of_threads);
+    std::vector<long long> N3(number_of_threads);
     for (int l = 0; l < number_of_threads; ++l) {
-        E[l] = instantaneous_energy(l);
+        EnergyParts parts = energy_parts(l);
+        E[l] = parts.E2 + lambda3 * static_cast<double>(parts.N3); // = instantaneous_energy(l)
+        N3[l] = parts.N3;
     }
 
     // deterministic even/odd scheme: even rounds try the pairs (0,1),(2,3),..., odd rounds (1,2),(3,4),...
@@ -237,6 +269,7 @@ void attempt_swaps() { //one round of replica exchange between neighbouring temp
             std::swap(contacts[l], contacts[l + 1]);
             std::swap(replica_at[l], replica_at[l + 1]);
             std::swap(E[l], E[l + 1]); // E[l] stays the energy of the configuration now at Ts[l]
+            std::swap(N3[l], N3[l + 1]);
             swap_accepts[l]++;
         }
     }
@@ -259,6 +292,11 @@ void attempt_swaps() { //one round of replica exchange between neighbouring temp
         for (int l = 0; l < number_of_threads; ++l) trace_out << '\t' << E[l];
         for (int l = 0; l < number_of_threads; ++l) trace_out << '\t' << replica_at[l];
         trace_out << '\n';
+    }
+    if (triples_out.is_open() && exchange_round % trace_every == 0) {
+        triples_out << exchange_round;
+        for (int l = 0; l < number_of_threads; ++l) triples_out << '\t' << N3[l];
+        triples_out << '\n';
     }
 }
 
@@ -295,7 +333,7 @@ void print_flow_stats(std::ostream& out) {
     }
 }
 
-void open_trace(const std::string& filename) {
+void open_trace(const std::string& filename, const std::string& triples_filename) {
     trace_out.close();
     trace_out.open(base_path + filename);
     if (!trace_out.is_open()) {
@@ -304,7 +342,16 @@ void open_trace(const std::string& filename) {
     }
     trace_out << "# swap round, then the energy at each temperature (lowest to highest T), then the label of the "
                  "configuration at each temperature, after the swaps of that round; one round = "
-              << exchange_interval << " moves per temperature\n";
+              << exchange_interval << " moves per temperature. Energy = two-body energy + lambda3 * N_3, lambda3 = "
+              << lambda3 << " (N_3 in " << triples_filename << ")\n";
+    triples_out.close();
+    triples_out.open(base_path + triples_filename);
+    if (!triples_out.is_open()) {
+        std::cerr << "ERROR: could not open " << base_path + triples_filename << std::endl;
+        exit(1);
+    }
+    triples_out << "# swap round, then N_3 (triples of physical beads on the same lattice site) at each temperature "
+                   "(lowest to highest T), after the swaps of that round, as in " << filename << "\n";
 }
 
 int main() {
@@ -328,13 +375,13 @@ int main() {
     auto start = std::chrono::high_resolution_clock::now();
     std::cout << "Started!" << std::endl;
 
-    time_t time_now = time(0);
+    const unsigned long long seed = use_fixed_seed ? fixed_seed : static_cast<unsigned long long>(time(0));
 
     for (int i = 0; i < number_of_threads; i++) {
-        generators[i].seed(static_cast<unsigned long long>(time_now) + i);
+        generators[i].seed(seed + i);
         replica_at[i] = i;
     }
-    swap_generator.seed(static_cast<unsigned long long>(time_now) + number_of_threads);
+    swap_generator.seed(seed + number_of_threads);
     mc_moves = mc_moves_start;
 
     // Load interaction energies once
@@ -394,8 +441,9 @@ int main() {
     // Settings of this run, so that it can be reproduced
     {
         std::ofstream info(base_path + "run_info.txt");
-        info << "seed\t" << time_now << "\t(generator of temperature l: seed + l; swap generator: seed + "
+        info << "seed\t" << seed << "\t(generator of temperature l: seed + l; swap generator: seed + "
              << number_of_threads << ")\n";
+        info << "lambda3\t" << lambda3 << "\t(3-body term lambda3 * N_3, N_3 = triples of physical beads on one site)\n";
         info << "temperatures";
         for (int l = 0; l < number_of_threads; ++l) info << '\t' << Ts[l];
         info << "\nreplica_exchange\t" << replica_exchange << "\nexchange_interval\t" << exchange_interval
@@ -405,7 +453,7 @@ int main() {
              << "\ninit_conf_path\t" << init_conf_path << '\n';
     }
 
-    open_trace("burnin_energy_trace.txt");
+    open_trace("burnin_energy_trace.txt", "burnin_triples_trace.txt");
 
     for (int checkpoint = 0; checkpoint < burnin_checkpoints; checkpoint++) {
 
@@ -464,7 +512,7 @@ int main() {
     std::fill(flow_down.begin(), flow_down.end(), 0);
     round_trips = 0;
 
-    open_trace("energy_trace.txt");
+    open_trace("energy_trace.txt", "triples_trace.txt");
 
     // which configuration label each saved file (thread<l> = temperature Ts[l]) comes from
     std::ofstream replica_out(base_path + "replica_ids.txt");
@@ -560,10 +608,11 @@ int main() {
         print_flow_stats(flow_out);
     }
     trace_out.close();
+    triples_out.close();
 
     std::ofstream energy_out(base_path + "energy_statistics.txt");
 
-    energy_out << "# T\tbeta\tmean_E\tvariance_E\n";
+    energy_out << "# T\tbeta\tmean_E\tvariance_E   (E = two-body energy + lambda3 * N_3, lambda3 = " << lambda3 << ")\n";
 
     for (int l = 0; l < number_of_threads; ++l) {
 

@@ -38,6 +38,13 @@ extern std::vector<std::vector<int>> prop_contacts_list;
 
 extern std::vector< std::vector<double>> Interaction_E;
 
+// 3-body term: lambda3 * (number of triples of physical beads on the same lattice site), see main.cpp
+extern const double lambda3;
+// Physical beads: every 4th monomer (0, 4, ..., 1616), the only monomers with couplings
+inline bool is_bead(int i) { return i % 4 == 0; }
+// C(m, 2): the triples a bead forms with m beads on its site, or breaks with the m beads it leaves behind
+inline double bead_pairs(int m) { return 0.5 * m * (m - 1); }
+
 extern bool boundary_cond;
 extern bool orient;
 extern bool init_from_file;
