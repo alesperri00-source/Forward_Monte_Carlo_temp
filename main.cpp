@@ -333,11 +333,12 @@ void print_flow_stats(std::ostream& out) {
     }
 }
 
+// both files go to base_path + "run_stats/", with the other statistics of the run
 void open_trace(const std::string& filename, const std::string& triples_filename) {
     trace_out.close();
-    trace_out.open(base_path + filename);
+    trace_out.open(base_path + "run_stats/" + filename);
     if (!trace_out.is_open()) {
-        std::cerr << "ERROR: could not open " << base_path + filename << std::endl;
+        std::cerr << "ERROR: could not open " << base_path + "run_stats/" + filename << std::endl;
         exit(1);
     }
     trace_out << "# swap round, then the energy at each temperature (lowest to highest T), then the label of the "
@@ -345,9 +346,9 @@ void open_trace(const std::string& filename, const std::string& triples_filename
               << exchange_interval << " moves per temperature. Energy = two-body energy + lambda3 * N_3, lambda3 = "
               << lambda3 << " (N_3 in " << triples_filename << ")\n";
     triples_out.close();
-    triples_out.open(base_path + triples_filename);
+    triples_out.open(base_path + "run_stats/" + triples_filename);
     if (!triples_out.is_open()) {
-        std::cerr << "ERROR: could not open " << base_path + triples_filename << std::endl;
+        std::cerr << "ERROR: could not open " << base_path + "run_stats/" + triples_filename << std::endl;
         exit(1);
     }
     triples_out << "# swap round, then N_3 (triples of physical beads on the same lattice site) at each temperature "
@@ -515,7 +516,7 @@ int main() {
     open_trace("energy_trace.txt", "triples_trace.txt");
 
     // which configuration label each saved file (thread<l> = temperature Ts[l]) comes from
-    std::ofstream replica_out(base_path + "replica_ids.txt");
+    std::ofstream replica_out(base_path + "run_stats/replica_ids.txt");
     replica_out << "# batch\tlabel of the configuration at each temperature, from lowest to highest T\n";
 
     // Forward simulation
@@ -561,21 +562,21 @@ int main() {
                                  // std::lock_guard<std::mutex> lock(counter_mutex);
                                  // sample_counter++;
                          }
-                        else {
-                            std::string filename1 = "configuration_batch" + std::to_string(batch) + "_thread" + std::to_string(thread_num) + ".txt";    
-                            std::ofstream out(base_path + "rejected_confs/final_configuration_" +
-                                            filename1);
+                        // else {
+                        //     std::string filename1 = "configuration_batch" + std::to_string(batch) + "_thread" + std::to_string(thread_num) + ".txt";    
+                        //     std::ofstream out(base_path + "rejected_confs/final_configuration_" +
+                        //                     filename1);
 
-                                for (int i = 0; i < pol_length; i++) {
-                                        for (int j = 0; j < 3; j++) {
-                                                out << polymer[thread_num][i][j] << '\n';
-                                         }
-                                 }
+                        //         for (int i = 0; i < pol_length; i++) {
+                        //                 for (int j = 0; j < 3; j++) {
+                        //                         out << polymer[thread_num][i][j] << '\n';
+                        //                  }
+                        //          }
 
-                                 // Safely increment counter
-                                 // std::lock_guard<std::mutex> lock(counter_mutex);
-                                 // sample_counter++;
-                        }
+                        //          // Safely increment counter
+                        //          // std::lock_guard<std::mutex> lock(counter_mutex);
+                        //          // sample_counter++;
+                        // }
 
                 });
          }
