@@ -43,7 +43,7 @@ const int pol_length = 1620;
 // Guide: reweighting the lambda3 = 0 run predicts that at T = 1.016 the contacts drop by ~1 % (lambda3 = 0.001), ~4 %
 // (0.005), ~6 % (0.01). A short test at 0.01 (20M moves per temperature) already cut N_3 at T = 0.5 from ~46,000 to
 // ~1,700 (piles of up to ~40 beads at lambda3 = 0), so smaller values may be enough to stop the collapse.
-const double lambda3 = 0.01; // this parameter sets the strength of 3 body repulsion
+const double lambda3 = 0.002; // this parameter sets the strength of 3 body repulsion
 
 // Seed of the 4000-batch run at lambda3 = 0 (parallel_tempering/4000_batches_low_T/run_stats/run_info.txt), so that
 // runs at different lambda3 start from the same random numbers. Set use_fixed_seed = 0 for a seed from the clock.
@@ -370,12 +370,12 @@ int main() {
     //system(("mkdir -p " + base_path + "intermediate_confs").c_str());
     system(("mkdir -p " + base_path + "final_confs").c_str());
     system(("mkdir -p " + base_path + "burnin_confs").c_str());
-    system(("mkdir -p " + base_path + "rejected_confs").c_str());
+    system(("mkdir -p " + base_path + "run_stats").c_str());
 
     auto start = std::chrono::high_resolution_clock::now();
     std::cout << "Started!" << std::endl;
 
-    const unsigned long long seed = use_fixed_seed ? fixed_seed : static_cast<unsigned long long>(time(0));
+    const unsigned long long seed = use_fixed_seed ? fixed_seed : static_cast<unsigned long long>(time(0)); // this takes fixed seed if fixed_seed is not 0
 
     for (int i = 0; i < number_of_threads; i++) {
         generators[i].seed(seed + i);
@@ -440,7 +440,7 @@ int main() {
 
     // Settings of this run, so that it can be reproduced
     {
-        std::ofstream info(base_path + "run_info.txt");
+        std::ofstream info(base_path + "run_stats/run_info.txt");
         info << "seed\t" << seed << "\t(generator of temperature l: seed + l; swap generator: seed + "
              << number_of_threads << ")\n";
         info << "lambda3\t" << lambda3 << "\t(3-body term lambda3 * N_3, N_3 = triples of physical beads on one site)\n";
@@ -498,9 +498,9 @@ int main() {
     if (replica_exchange) {
         print_swap_stats(std::cout);
         print_flow_stats(std::cout);
-        std::ofstream burnin_swap_out(base_path + "burnin_swap_statistics.txt");
+        std::ofstream burnin_swap_out(base_path + "run_stats/burnin_swap_statistics.txt");
         print_swap_stats(burnin_swap_out);
-        std::ofstream burnin_flow_out(base_path + "burnin_flow_statistics.txt");
+        std::ofstream burnin_flow_out(base_path + "run_stats/burnin_flow_statistics.txt");
         print_flow_stats(burnin_flow_out);
     }
 
@@ -602,15 +602,15 @@ int main() {
     }
 
     if (replica_exchange) {
-        std::ofstream swap_out(base_path + "swap_statistics.txt");
+        std::ofstream swap_out(base_path + "run_stats/swap_statistics.txt");
         print_swap_stats(swap_out);
-        std::ofstream flow_out(base_path + "flow_statistics.txt");
+        std::ofstream flow_out(base_path + "run_stats/flow_statistics.txt");
         print_flow_stats(flow_out);
     }
     trace_out.close();
     triples_out.close();
 
-    std::ofstream energy_out(base_path + "energy_statistics.txt");
+    std::ofstream energy_out(base_path + "run_stats/energy_statistics.txt");
 
     energy_out << "# T\tbeta\tmean_E\tvariance_E   (E = two-body energy + lambda3 * N_3, lambda3 = " << lambda3 << ")\n";
 
